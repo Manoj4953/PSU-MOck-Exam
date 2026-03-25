@@ -1,0 +1,5 @@
+{
+  "name": "MockPrep AI",
+  "description": "Convert MCQ PDFs into interactive mock practice exams.",
+  "requestFramePermissions": []
+}
