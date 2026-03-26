@@ -1,64 +1,38 @@
-import React from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider, useAuth } from './components/AuthContext';
-import { ErrorBoundary } from './components/ErrorBoundary';
-
-// Pages
-import Login from './pages/Login';
+import { useState } from 'react';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import Landing from './pages/Landing';
 import AdminDashboard from './pages/AdminDashboard';
-import CreateTest from './pages/CreateTest';
 import StudentDashboard from './pages/StudentDashboard';
+import CreateTest from './pages/CreateTest';
 import AttemptTest from './pages/AttemptTest';
 import TestResult from './pages/TestResult';
-
-const ProtectedRoute = ({ children, allowedRole }: { children: React.ReactNode, allowedRole?: 'admin' | 'student' }) => {
-  const { user, profile, loading } = useAuth();
-
-  if (loading) return <div className="min-h-screen flex items-center justify-center">Loading...</div>;
-  if (!user) return <Navigate to="/login" />;
-  
-  if (allowedRole && profile?.role !== allowedRole) {
-    return <Navigate to={profile?.role === 'admin' ? '/admin' : '/student'} />;
-  }
-
-  return <>{children}</>;
-};
-
-const AppRoutes = () => {
-  const { user, profile, loading } = useAuth();
-
-  if (loading) return <div className="min-h-screen flex items-center justify-center">Loading...</div>;
-
-  return (
-    <Routes>
-      <Route path="/login" element={user ? <Navigate to={profile?.role === 'admin' ? '/admin' : '/student'} /> : <Login />} />
-      
-      {/* Admin Routes */}
-      <Route path="/admin" element={<ProtectedRoute allowedRole="admin"><AdminDashboard /></ProtectedRoute>} />
-      <Route path="/admin/create-test" element={<ProtectedRoute allowedRole="admin"><CreateTest /></ProtectedRoute>} />
-      <Route path="/admin/edit-test/:testId" element={<ProtectedRoute allowedRole="admin"><CreateTest /></ProtectedRoute>} />
-      
-      {/* Student Routes */}
-      <Route path="/student" element={<ProtectedRoute allowedRole="student"><StudentDashboard /></ProtectedRoute>} />
-      
-      {/* Shared Routes */}
-      <Route path="/attempt/:testId" element={<ProtectedRoute><AttemptTest /></ProtectedRoute>} />
-      <Route path="/result/:attemptId" element={<ProtectedRoute><TestResult /></ProtectedRoute>} />
-      
-      {/* Default Route */}
-      <Route path="/" element={<Navigate to="/login" />} />
-    </Routes>
-  );
-};
+import { store } from './store';
 
 export default function App() {
+  const [role, setRole] = useState<'admin' | 'student' | null>(store.getRole());
+
+  const handleSetRole = (newRole: 'admin' | 'student' | null) => {
+    store.setRole(newRole);
+    setRole(newRole);
+  };
+
   return (
-    <ErrorBoundary>
-      <AuthProvider>
-        <Router>
-          <AppRoutes />
-        </Router>
-      </AuthProvider>
-    </ErrorBoundary>
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={!role ? <Landing setRole={handleSetRole} /> : <Navigate to={role === 'admin' ? '/admin' : '/student'} />} />
+        
+        {/* Admin Routes */}
+        <Route path="/admin" element={role === 'admin' ? <AdminDashboard setRole={handleSetRole} /> : <Navigate to="/" />} />
+        <Route path="/admin/create-test" element={role === 'admin' ? <CreateTest /> : <Navigate to="/" />} />
+        <Route path="/admin/edit-test/:testId" element={role === 'admin' ? <CreateTest /> : <Navigate to="/" />} />
+        
+        {/* Student Routes */}
+        <Route path="/student" element={role === 'student' ? <StudentDashboard setRole={handleSetRole} /> : <Navigate to="/" />} />
+        
+        {/* Shared Routes */}
+        <Route path="/attempt/:testId" element={role ? <AttemptTest /> : <Navigate to="/" />} />
+        <Route path="/result/:attemptId" element={role ? <TestResult /> : <Navigate to="/" />} />
+      </Routes>
+    </BrowserRouter>
   );
 }

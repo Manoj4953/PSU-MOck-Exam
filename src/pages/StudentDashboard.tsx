@@ -1,66 +1,19 @@
-import React, { useEffect, useState } from 'react';
-import { useAuth } from '../components/AuthContext';
-import { collection, query, where, onSnapshot, deleteDoc, doc } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { PlayCircle, Clock, CheckCircle, LogOut, RotateCcw } from 'lucide-react';
+import { store, Test, Attempt } from '../store';
 
-interface Test {
-  id: string;
-  title: string;
-  duration: number;
-  questionCount: number;
-}
-
-interface Attempt {
-  id: string;
-  testId: string;
-  score: number;
-  totalQuestions: number;
-  submittedAt: any;
-}
-
-export default function StudentDashboard() {
-  const { user, profile, logout } = useAuth();
-  const navigate = useNavigate();
+export default function StudentDashboard({ setRole }: { setRole: (role: null) => void }) {
   const [tests, setTests] = useState<Test[]>([]);
   const [attempts, setAttempts] = useState<Attempt[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [isReattempting, setIsReattempting] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!user) return;
-
-    const qTests = query(collection(db, 'tests'), where('isPublished', '==', true));
-    const unsubTests = onSnapshot(qTests, (snapshot) => {
-      setTests(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Test)));
-    }, (error) => handleFirestoreError(error, OperationType.LIST, 'tests'));
-
-    const qAttempts = query(collection(db, 'attempts'), where('userId', '==', user.uid));
-    const unsubAttempts = onSnapshot(qAttempts, (snapshot) => {
-      setAttempts(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Attempt)));
-      setLoading(false);
-    }, (error) => handleFirestoreError(error, OperationType.LIST, 'attempts'));
-
-    return () => {
-      unsubTests();
-      unsubAttempts();
-    };
-  }, [user]);
+    setTests(store.getTests().filter(t => t.isPublished).sort((a, b) => b.createdAt - a.createdAt));
+    setAttempts(store.getAttempts());
+  }, []);
 
   const getAttemptForTest = (testId: string) => {
     return attempts.find(a => a.testId === testId);
-  };
-
-  const handleReattempt = async (attemptId: string, testId: string) => {
-    setIsReattempting(testId);
-    try {
-      await deleteDoc(doc(db, 'attempts', attemptId));
-      navigate(`/attempt/${testId}`);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `attempts/${attemptId}`);
-      setIsReattempting(null);
-    }
   };
 
   return (
@@ -72,8 +25,8 @@ export default function StudentDashboard() {
               <h1 className="text-xl font-bold text-indigo-600">MockPrep AI</h1>
             </div>
             <div className="flex items-center space-x-4">
-              <span className="text-sm text-gray-600">Student: {profile?.name}</span>
-              <button onClick={logout} className="text-gray-500 hover:text-gray-700">
+              <span className="text-sm text-gray-600 hidden sm:block">Student Dashboard</span>
+              <button onClick={() => setRole(null)} className="text-gray-500 hover:text-gray-700">
                 <LogOut className="w-5 h-5" />
               </button>
             </div>
@@ -84,10 +37,8 @@ export default function StudentDashboard() {
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <h2 className="text-2xl font-bold text-gray-900 mb-8">Available Practice Tests</h2>
 
-        {loading ? (
-          <div className="text-center py-12 text-gray-500">Loading tests...</div>
-        ) : tests.length === 0 ? (
-          <div className="bg-white rounded-lg shadow-sm p-12 text-center">
+        {tests.length === 0 ? (
+          <div className="bg-white rounded-lg shadow-sm p-8 sm:p-12 text-center">
             <h3 className="text-lg font-medium text-gray-900 mb-2">No tests available</h3>
             <p className="text-gray-500">Check back later for new practice exams.</p>
           </div>
@@ -121,21 +72,20 @@ export default function StudentDashboard() {
                   </div>
                   <div className="bg-gray-50 px-6 py-4 border-t border-gray-100">
                     {attempt ? (
-                      <div className="flex space-x-3">
+                      <div className="flex flex-col sm:flex-row gap-3">
                         <Link
                           to={`/result/${attempt.id}`}
                           className="flex-1 flex justify-center items-center px-4 py-2 border border-gray-300 shadow-sm text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
                         >
                           View Results
                         </Link>
-                        <button
-                          onClick={() => handleReattempt(attempt.id, test.id)}
-                          disabled={isReattempting === test.id}
-                          className="flex-1 flex justify-center items-center px-4 py-2 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50"
+                        <Link
+                          to={`/attempt/${test.id}`}
+                          className="flex-1 flex justify-center items-center px-4 py-2 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700"
                         >
                           <RotateCcw className="w-4 h-4 mr-2" />
-                          {isReattempting === test.id ? 'Loading...' : 'Reattempt'}
-                        </button>
+                          Reattempt
+                        </Link>
                       </div>
                     ) : (
                       <Link

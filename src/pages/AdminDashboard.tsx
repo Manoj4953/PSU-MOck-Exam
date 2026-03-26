@@ -1,62 +1,29 @@
-import React, { useEffect, useState } from 'react';
-import { useAuth } from '../components/AuthContext';
-import { collection, query, where, onSnapshot, deleteDoc, doc, updateDoc } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, Trash2, Edit, Eye, EyeOff, LogOut, PlayCircle } from 'lucide-react';
+import { Plus, Edit, Trash2, Eye, EyeOff, LogOut, PlayCircle, Clock, CheckCircle } from 'lucide-react';
+import { store, Test } from '../store';
 
-interface Test {
-  id: string;
-  title: string;
-  duration: number;
-  isPublished: boolean;
-  questionCount: number;
-  createdAt: any;
-}
-
-export default function AdminDashboard() {
-  const { user, profile, logout } = useAuth();
+export default function AdminDashboard({ setRole }: { setRole: (role: null) => void }) {
   const [tests, setTests] = useState<Test[]>([]);
-  const [loading, setLoading] = useState(true);
   const [testToDelete, setTestToDelete] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!user) return;
+    setTests(store.getTests().sort((a, b) => b.createdAt - a.createdAt));
+  }, []);
 
-    const q = query(collection(db, 'tests'), where('createdBy', '==', user.uid));
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const testsData = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      })) as Test[];
-      // Sort by createdAt descending
-      testsData.sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0));
-      setTests(testsData);
-      setLoading(false);
-    }, (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'tests');
-    });
-
-    return () => unsubscribe();
-  }, [user]);
-
-  const togglePublish = async (testId: string, currentStatus: boolean) => {
-    try {
-      await updateDoc(doc(db, 'tests', testId), {
-        isPublished: !currentStatus
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `tests/${testId}`);
+  const togglePublish = (testId: string) => {
+    const test = tests.find(t => t.id === testId);
+    if (test) {
+      const updatedTest = { ...test, isPublished: !test.isPublished };
+      store.saveTest(updatedTest);
+      setTests(store.getTests().sort((a, b) => b.createdAt - a.createdAt));
     }
   };
 
-  const deleteTest = async (testId: string) => {
-    try {
-      await deleteDoc(doc(db, 'tests', testId));
-      setTestToDelete(null);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `tests/${testId}`);
-    }
+  const deleteTest = (testId: string) => {
+    store.deleteTest(testId);
+    setTests(store.getTests().sort((a, b) => b.createdAt - a.createdAt));
+    setTestToDelete(null);
   };
 
   return (
@@ -65,11 +32,11 @@ export default function AdminDashboard() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between h-16">
             <div className="flex items-center">
-              <h1 className="text-xl font-bold text-indigo-600">MockPrep AI Admin</h1>
+              <h1 className="text-xl font-bold text-indigo-600">MockPrep AI</h1>
             </div>
             <div className="flex items-center space-x-4">
-              <span className="text-sm text-gray-600">Welcome, {profile?.name}</span>
-              <button onClick={logout} className="text-gray-500 hover:text-gray-700">
+              <span className="text-sm text-gray-600 hidden sm:block">Teacher Dashboard</span>
+              <button onClick={() => setRole(null)} className="text-gray-500 hover:text-gray-700">
                 <LogOut className="w-5 h-5" />
               </button>
             </div>
@@ -91,21 +58,19 @@ export default function AdminDashboard() {
           </div>
         )}
 
-        <div className="flex justify-between items-center mb-8">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 gap-4">
           <h2 className="text-2xl font-bold text-gray-900">Your Tests</h2>
           <Link
             to="/admin/create-test"
-            className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700"
+            className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 w-full sm:w-auto justify-center"
           >
             <Plus className="w-5 h-5 mr-2" />
             Create New Test
           </Link>
         </div>
 
-        {loading ? (
-          <div className="text-center py-12 text-gray-500">Loading tests...</div>
-        ) : tests.length === 0 ? (
-          <div className="bg-white rounded-lg shadow-sm p-12 text-center">
+        {tests.length === 0 ? (
+          <div className="bg-white rounded-lg shadow-sm p-8 sm:p-12 text-center">
             <h3 className="text-lg font-medium text-gray-900 mb-2">No tests created yet</h3>
             <p className="text-gray-500 mb-6">Upload a PDF to generate your first mock test.</p>
             <Link
@@ -120,21 +85,27 @@ export default function AdminDashboard() {
           <div className="bg-white shadow-sm rounded-lg overflow-hidden">
             <ul className="divide-y divide-gray-200">
               {tests.map((test) => (
-                <li key={test.id} className="p-6 hover:bg-gray-50 transition-colors">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h3 className="text-lg font-medium text-gray-900">{test.title}</h3>
-                      <div className="mt-1 flex items-center space-x-4 text-sm text-gray-500">
-                        <span>{test.questionCount} Questions</span>
-                        <span>•</span>
-                        <span>{test.duration} Minutes</span>
-                        <span>•</span>
-                        <span className={test.isPublished ? "text-green-600 font-medium" : "text-amber-600 font-medium"}>
-                          {test.isPublished ? "Published" : "Draft"}
+                <li key={test.id} className="p-4 sm:p-6 hover:bg-gray-50">
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                    <div className="flex-1 min-w-0">
+                      <h3 className="text-lg font-medium text-gray-900 truncate">{test.title}</h3>
+                      <div className="mt-2 flex flex-wrap items-center text-sm text-gray-500 gap-4">
+                        <span className="flex items-center">
+                          <Clock className="w-4 h-4 mr-1" />
+                          {test.duration} mins
+                        </span>
+                        <span className="flex items-center">
+                          <CheckCircle className="w-4 h-4 mr-1" />
+                          {test.questionCount} questions
+                        </span>
+                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
+                          test.isPublished ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'
+                        }`}>
+                          {test.isPublished ? 'Published' : 'Draft'}
                         </span>
                       </div>
                     </div>
-                    <div className="flex items-center space-x-3">
+                    <div className="flex items-center space-x-2 w-full sm:w-auto justify-end border-t sm:border-t-0 pt-4 sm:pt-0 mt-2 sm:mt-0 border-gray-100">
                       <Link
                         to={`/attempt/${test.id}`}
                         className="p-2 text-blue-600 hover:bg-blue-50 rounded-md"
@@ -143,7 +114,7 @@ export default function AdminDashboard() {
                         <PlayCircle className="w-5 h-5" />
                       </Link>
                       <button
-                        onClick={() => togglePublish(test.id, test.isPublished)}
+                        onClick={() => togglePublish(test.id)}
                         className={`p-2 rounded-md ${test.isPublished ? 'text-amber-600 hover:bg-amber-50' : 'text-green-600 hover:bg-green-50'}`}
                         title={test.isPublished ? "Unpublish" : "Publish"}
                       >

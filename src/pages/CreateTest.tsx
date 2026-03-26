@@ -1,27 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import { useAuth } from '../components/AuthContext';
-import { db, handleFirestoreError, OperationType } from '../firebase';
-import { collection, doc, setDoc, getDoc, getDocs, writeBatch, serverTimestamp } from 'firebase/firestore';
+import { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { Upload, Plus, Trash2, Save, ArrowLeft, Loader2 } from 'lucide-react';
 import { GoogleGenAI } from '@google/genai';
-import { ArrowLeft, Upload, Loader2, Plus, Trash2, Save } from 'lucide-react';
-
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-
-interface Question {
-  id?: string;
-  text: string;
-  options: {
-    A: string;
-    B: string;
-    C: string;
-    D: string;
-  };
-  correctAnswer: 'A' | 'B' | 'C' | 'D';
-}
+import { store, Test, Question } from '../store';
 
 export default function CreateTest() {
-  const { user } = useAuth();
   const navigate = useNavigate();
   const { testId } = useParams<{ testId: string }>();
   
@@ -34,27 +17,14 @@ export default function CreateTest() {
 
   useEffect(() => {
     if (testId) {
-      loadTest();
+      const test = store.getTests().find(t => t.id === testId);
+      if (test) {
+        setTitle(test.title);
+        setDuration(test.duration);
+        setQuestions(test.questions);
+      }
     }
   }, [testId]);
-
-  const loadTest = async () => {
-    if (!testId) return;
-    try {
-      const testDoc = await getDoc(doc(db, 'tests', testId));
-      if (testDoc.exists()) {
-        const data = testDoc.data();
-        setTitle(data.title);
-        setDuration(data.duration);
-        
-        const qSnapshot = await getDocs(collection(db, `tests/${testId}/questions`));
-        const qData = qSnapshot.docs.map(d => ({ id: d.id, ...d.data() } as Question));
-        setQuestions(qData);
-      }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.GET, `tests/${testId}`);
-    }
-  };
 
   const fileToBase64 = (file: File): Promise<string> => {
     return new Promise((resolve, reject) => {
@@ -83,17 +53,28 @@ export default function CreateTest() {
     try {
       const base64Data = await fileToBase64(file);
       
+      const apiKey = (import.meta as any).env.VITE_GEMINI_API_KEY || process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        throw new Error("Gemini API key is missing. Please set it in your environment variables.");
+      }
+
+      const ai = new GoogleGenAI({ apiKey });
+      
       const response = await ai.models.generateContent({
         model: "gemini-3-flash-preview",
-        contents: [
-          {
-            inlineData: {
-              data: base64Data,
-              mimeType: file.type,
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                data: base64Data,
+                mimeType: file.type,
+              }
+            },
+            {
+              text: "Extract all multiple choice questions from this PDF. Return a JSON array of objects with the following structure: { question: string, options: { A: string, B: string, C: string, D: string }, correctAnswer: string (A, B, C, or D) }. If the correct answer is not explicitly stated, try to infer it or leave it as 'A' and the admin will fix it. Only return the JSON array."
             }
-          },
-          "Extract all multiple choice questions from this PDF. Return a JSON array of objects with the following structure: { question: string, options: { A: string, B: string, C: string, D: string }, correctAnswer: string (A, B, C, or D) }. If the correct answer is not explicitly stated, try to infer it or leave it as 'A' and the admin will fix it. Only return the JSON array."
-        ],
+          ]
+        },
         config: {
           responseMimeType: "application/json",
         }
@@ -116,9 +97,9 @@ export default function CreateTest() {
 
       setQuestions(prev => [...prev, ...formattedQuestions]);
       if (!title) setTitle(file.name.replace('.pdf', ''));
-    } catch (err) {
+    } catch (err: any) {
       console.error("Extraction error:", err);
-      setError('Failed to extract questions from PDF. Please try again or add manually.');
+      setError(err.message || 'Failed to extract questions from PDF. Please try again or add manually.');
     } finally {
       setIsExtracting(false);
       if (e.target) e.target.value = '';
@@ -140,11 +121,11 @@ export default function CreateTest() {
     setQuestions([...questions, { id: crypto.randomUUID(), text: '', options: { A: '', B: '', C: '', D: '' }, correctAnswer: 'A' }]);
   };
 
-  const removeQuestion = (index: number) => {
-    setQuestions(questions.filter((_, i) => i !== index));
+  const removeQuestion = (id: string) => {
+    setQuestions(questions.filter(q => q.id !== id));
   };
 
-  const saveTest = async () => {
+  const saveTest = () => {
     if (!title.trim()) {
       setError('Test title is required');
       return;
@@ -153,57 +134,24 @@ export default function CreateTest() {
       setError('Add at least one question');
       return;
     }
-    if (!user) return;
 
     setIsSaving(true);
-    setError('');
-
+    
     try {
-      const currentTestId = testId || doc(collection(db, 'tests')).id;
-      const testRef = doc(db, 'tests', currentTestId);
-      
-      const testData = {
+      const test: Test = {
+        id: testId || crypto.randomUUID(),
         title,
         duration,
-        isPublished: false,
-        createdBy: user.uid,
-        createdAt: testId ? undefined : serverTimestamp(),
-        questionCount: questions.length
+        isPublished: testId ? (store.getTests().find(t => t.id === testId)?.isPublished || false) : false,
+        questionCount: questions.length,
+        questions,
+        createdAt: testId ? (store.getTests().find(t => t.id === testId)?.createdAt || Date.now()) : Date.now()
       };
 
-      // If updating, we don't want to overwrite createdAt
-      if (testId) {
-        delete testData.createdAt;
-      }
-
-      await setDoc(testRef, testData, { merge: true });
-
-      // Save questions in a batch
-      const batch = writeBatch(db);
-      
-      // First, get existing questions to delete ones that were removed
-      if (testId) {
-        const existingQs = await getDocs(collection(db, `tests/${testId}/questions`));
-        existingQs.forEach(qDoc => {
-          batch.delete(qDoc.ref);
-        });
-      }
-
-      // Add all current questions
-      questions.forEach((q) => {
-        const qRef = doc(collection(db, `tests/${currentTestId}/questions`));
-        batch.set(qRef, {
-          text: q.text,
-          options: q.options,
-          correctAnswer: q.correctAnswer
-        });
-      });
-
-      await batch.commit();
+      store.saveTest(test);
       navigate('/admin');
     } catch (err: any) {
-      console.error("Save error:", err);
-      setError(err.message || 'Failed to save test. Please try again.');
+      setError(err.message || 'Failed to save test.');
     } finally {
       setIsSaving(false);
     }
@@ -218,15 +166,16 @@ export default function CreateTest() {
               <button onClick={() => navigate('/admin')} className="text-gray-500 hover:text-gray-700 mr-4">
                 <ArrowLeft className="w-5 h-5" />
               </button>
-              <h1 className="text-xl font-bold text-gray-900">{testId ? 'Edit Test' : 'Create New Test'}</h1>
+              <h1 className="text-xl font-bold text-gray-900 truncate max-w-[150px] sm:max-w-xs">{testId ? 'Edit Test' : 'Create New Test'}</h1>
             </div>
             <button
               onClick={saveTest}
               disabled={isSaving}
               className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50"
             >
-              {isSaving ? <Loader2 className="w-5 h-5 mr-2 animate-spin" /> : <Save className="w-5 h-5 mr-2" />}
-              Save Test
+              {isSaving ? <Loader2 className="w-5 h-5 mr-2 animate-spin" /> : <Save className="w-5 h-5 mr-1 sm:mr-2" />}
+              <span className="hidden sm:inline">Save Test</span>
+              <span className="sm:hidden">Save</span>
             </button>
           </div>
         </div>
@@ -239,7 +188,7 @@ export default function CreateTest() {
           </div>
         )}
 
-        <div className="bg-white shadow-sm rounded-lg p-6 space-y-6">
+        <div className="bg-white shadow-sm rounded-lg p-4 sm:p-6 space-y-6">
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
             <div>
               <label className="block text-sm font-medium text-gray-700">Test Title</label>
@@ -252,7 +201,7 @@ export default function CreateTest() {
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700">Duration (Minutes)</label>
+              <label className="block text-sm font-medium text-gray-700">Duration (minutes)</label>
               <input
                 type="number"
                 min="1"
@@ -264,13 +213,15 @@ export default function CreateTest() {
           </div>
 
           <div className="border-t border-gray-200 pt-6">
-            <label className="block text-sm font-medium text-gray-700 mb-2">Extract from PDF</label>
-            <div className="mt-1 flex justify-center px-6 pt-5 pb-6 border-2 border-gray-300 border-dashed rounded-md hover:border-indigo-500 transition-colors relative">
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Generate Questions from PDF
+            </label>
+            <div className="mt-1 flex justify-center px-6 pt-5 pb-6 border-2 border-gray-300 border-dashed rounded-md relative">
               <div className="space-y-1 text-center">
                 {isExtracting ? (
                   <div className="flex flex-col items-center">
-                    <Loader2 className="w-10 h-10 text-indigo-500 animate-spin mb-2" />
-                    <p className="text-sm text-gray-500">Extracting questions with AI...</p>
+                    <Loader2 className="w-12 h-12 text-indigo-500 animate-spin mb-3" />
+                    <p className="text-sm text-gray-600">Extracting questions using AI...</p>
                   </div>
                 ) : (
                   <>
@@ -278,7 +229,7 @@ export default function CreateTest() {
                     <div className="flex text-sm text-gray-600 justify-center">
                       <label className="relative cursor-pointer bg-white rounded-md font-medium text-indigo-600 hover:text-indigo-500 focus-within:outline-none focus-within:ring-2 focus-within:ring-offset-2 focus-within:ring-indigo-500">
                         <span>Upload a file</span>
-                        <input type="file" className="sr-only" accept="application/pdf" onChange={handleFileUpload} />
+                        <input type="file" className="sr-only" accept=".pdf" onChange={handleFileUpload} />
                       </label>
                       <p className="pl-1">or drag and drop</p>
                     </div>
@@ -302,10 +253,10 @@ export default function CreateTest() {
           </div>
 
           {questions.map((q, index) => (
-            <div key={q.id || index} className="bg-white shadow-sm rounded-lg p-6 relative border border-gray-100">
+            <div key={q.id} className="bg-white shadow-sm rounded-lg p-4 sm:p-6 relative border border-gray-100">
               <button
-                onClick={() => removeQuestion(index)}
-                className="absolute top-4 right-4 text-gray-400 hover:text-red-500"
+                onClick={() => removeQuestion(q.id)}
+                className="absolute top-4 right-4 text-gray-400 hover:text-red-500 p-2"
               >
                 <Trash2 className="w-5 h-5" />
               </button>
@@ -320,10 +271,17 @@ export default function CreateTest() {
                 />
               </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-3">
                 {['A', 'B', 'C', 'D'].map((opt) => (
                   <div key={opt} className="flex items-center">
-                    <span className="w-8 font-medium text-gray-500">{opt}.</span>
+                    <input
+                      type="radio"
+                      name={`correct-${q.id}`}
+                      checked={q.correctAnswer === opt}
+                      onChange={() => handleQuestionChange(index, 'correctAnswer', opt)}
+                      className="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 mr-3"
+                    />
+                    <span className="text-sm font-medium text-gray-700 w-6">{opt}.</span>
                     <input
                       type="text"
                       value={q.options[opt as keyof typeof q.options]}
@@ -332,25 +290,6 @@ export default function CreateTest() {
                     />
                   </div>
                 ))}
-              </div>
-
-              <div className="mt-4 flex items-center">
-                <label className="block text-sm font-medium text-gray-700 mr-4">Correct Answer:</label>
-                <div className="flex space-x-4">
-                  {['A', 'B', 'C', 'D'].map((opt) => (
-                    <label key={opt} className="flex items-center cursor-pointer">
-                      <input
-                        type="radio"
-                        name={`correct-${index}`}
-                        value={opt}
-                        checked={q.correctAnswer === opt}
-                        onChange={(e) => handleQuestionChange(index, 'correctAnswer', e.target.value)}
-                        className="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300"
-                      />
-                      <span className="ml-2 text-sm text-gray-700">{opt}</span>
-                    </label>
-                  ))}
-                </div>
               </div>
             </div>
           ))}
